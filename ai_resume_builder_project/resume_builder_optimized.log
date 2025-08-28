@@ -1,0 +1,46 @@
+2025-08-25 20:55:38,363 - __main__ - INFO - LLM setup completed with Gemini
+2025-08-25 20:55:38,363 - __main__ - ERROR - Fatal error: 'OptimizedResumeBuilder' object has no attribute 'memory'
+2025-08-25 20:56:25,841 - __main__ - INFO - LLM setup completed with Gemini
+2025-08-25 20:56:26,767 - __main__ - INFO - Optimized LangGraph workflow compiled
+2025-08-25 20:56:26,767 - __main__ - INFO - OptimizedResumeBuilder initialized
+2025-08-25 20:56:46,380 - __main__ - INFO - Initializing optimized session
+2025-08-25 20:56:46,383 - __main__ - INFO - Processing input for section: contact_info
+2025-08-25 20:56:46,383 - __main__ - INFO - Extracting data for section: contact_info
+2025-08-25 20:56:46,383 - __main__ - INFO - Data extracted and stored for: contact_info
+2025-08-25 20:56:48,719 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 200 OK"
+2025-08-25 20:56:48,752 - __main__ - INFO - LLM response generated
+2025-08-25 20:56:48,755 - __main__ - INFO - Processing input for section: contact_info
+2025-08-25 20:56:48,757 - __main__ - INFO - Extracting data for section: contact_info
+2025-08-25 20:56:48,757 - __main__ - INFO - Data extracted and stored for: contact_info
+2025-08-25 20:56:49,503 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 200 OK"
+2025-08-25 20:56:49,503 - __main__ - INFO - LLM response generated
+2025-08-25 20:56:49,503 - __main__ - INFO - Processing input for section: contact_info
+2025-08-25 20:56:49,503 - __main__ - INFO - Extracting data for section: contact_info
+2025-08-25 20:56:49,513 - __main__ - INFO - Data extracted and stored for: contact_info
+2025-08-25 20:56:50,354 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 200 OK"
+2025-08-25 20:56:50,354 - __main__ - INFO - LLM response generated
+2025-08-25 20:56:50,369 - __main__ - INFO - Processing input for section: contact_info
+2025-08-25 20:56:50,375 - __main__ - INFO - Extracting data for section: contact_info
+2025-08-25 20:56:50,375 - __main__ - INFO - Data extracted and stored for: contact_info
+2025-08-25 20:56:51,059 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 200 OK"
+2025-08-25 20:56:51,075 - __main__ - INFO - LLM response generated
+2025-08-25 20:56:51,075 - __main__ - INFO - Processing input for section: contact_info
+2025-08-25 20:56:51,075 - __main__ - INFO - Extracting data for section: contact_info
+2025-08-25 20:56:51,075 - __main__ - INFO - Data extracted and stored for: contact_info
+2025-08-25 20:56:51,267 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 429 Too Many Requests"
+2025-08-25 20:56:51,267 - openai._base_client - INFO - Retrying request to /chat/completions in 0.471102 seconds
+2025-08-25 20:56:51,926 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 429 Too Many Requests"
+2025-08-25 20:56:51,942 - openai._base_client - INFO - Retrying request to /chat/completions in 0.915327 seconds
+2025-08-25 20:56:53,030 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 429 Too Many Requests"
+2025-08-25 20:56:53,046 - __main__ - ERROR - Error generating LLM response: Error code: 429 - [{'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.', 'status': 'RESOURCE_EXHAUSTED', 'details': [{'@type': 'type.googleapis.com/google.rpc.QuotaFailure', 'violations': [{'quotaMetric': 'generativelanguage.googleapis.com/generate_content_free_tier_requests', 'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', 'quotaDimensions': {'location': 'global', 'model': 'gemini-2.0-flash'}, 'quotaValue': '200'}]}, {'@type': 'type.googleapis.com/google.rpc.Help', 'links': [{'description': 'Learn more about Gemini API quotas', 'url': 'https://ai.google.dev/gemini-api/docs/rate-limits'}]}, {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '59s'}]}}]
+2025-08-25 20:56:53,046 - __main__ - INFO - Processing input for section: contact_info
+2025-08-25 20:56:53,046 - __main__ - INFO - Extracting data for section: contact_info
+2025-08-25 20:56:53,046 - __main__ - INFO - Data extracted and stored for: contact_info
+2025-08-25 20:56:53,592 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 429 Too Many Requests"
+2025-08-25 20:56:53,592 - openai._base_client - INFO - Retrying request to /chat/completions in 0.418482 seconds
+2025-08-25 20:56:54,205 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 429 Too Many Requests"
+2025-08-25 20:56:54,205 - openai._base_client - INFO - Retrying request to /chat/completions in 0.796498 seconds
+2025-08-25 20:56:55,196 - httpx - INFO - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions "HTTP/1.1 429 Too Many Requests"
+2025-08-25 20:56:55,196 - __main__ - ERROR - Error generating LLM response: Error code: 429 - [{'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.', 'status': 'RESOURCE_EXHAUSTED', 'details': [{'@type': 'type.googleapis.com/google.rpc.QuotaFailure', 'violations': [{'quotaMetric': 'generativelanguage.googleapis.com/generate_content_free_tier_requests', 'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', 'quotaDimensions': {'location': 'global', 'model': 'gemini-2.0-flash'}, 'quotaValue': '200'}]}, {'@type': 'type.googleapis.com/google.rpc.Help', 'links': [{'description': 'Learn more about Gemini API quotas', 'url': 'https://ai.google.dev/gemini-api/docs/rate-limits'}]}, {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '56s'}]}}]
+2025-08-25 20:56:55,196 - __main__ - ERROR - Error in conversation: Recursion limit of 25 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://python.langchain.com/docs/troubleshooting/errors/GRAPH_RECURSION_LIMIT

@@ -1,0 +1,737 @@
+import os
+import json
+import asyncio
+import time
+from datetime import datetime
+from typing import List, Optional, Dict, Any, TypedDict, Annotated
+from dotenv import load_dotenv
+from openai import OpenAI
+from pydantic import BaseModel, Field
+import logging
+from langgraph.graph import StateGraph, END, START
+from langgraph.graph.message import add_messages
+from langgraph.checkpoint.memory import MemorySaver
+from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
+from langchain_openai import ChatOpenAI
+import re
+
+# Setup logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('resume_builder_optimized.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+# Load environment variables
+load_dotenv()
+
+# Rate limiter class
+class RateLimiter:
+    def __init__(self, max_requests: int = 10, time_window: int = 60):
+        self.max_requests = max_requests
+        self.time_window = time_window
+        self.requests = []
+    
+    async def acquire(self):
+        """Wait if necessary to respect rate limits"""
+        now = time.time()
+        # Remove old requests outside the time window
+        self.requests = [req_time for req_time in self.requests if now - req_time < self.time_window]
+        
+        if len(self.requests) >= self.max_requests:
+            # Wait until we can make another request
+            wait_time = self.time_window - (now - self.requests[0]) + 1
+            logger.info(f"Rate limit reached. Waiting {wait_time:.2f} seconds...")
+            await asyncio.sleep(wait_time)
+            return await self.acquire()
+        
+        self.requests.append(now)
+        return True
+
+# Pydantic Models for Resume Data
+class ContactInfo(BaseModel):
+    """Contact information model"""
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    linkedin: Optional[str] = None
+    github: Optional[str] = None
+    portfolio: Optional[str] = None
+
+class Education(BaseModel):
+    """Education model"""
+    degree: Optional[str] = None
+    institution: Optional[str] = None
+    graduation_year: Optional[str] = None
+    gpa: Optional[str] = None
+    relevant_courses: Optional[List[str]] = None
+
+class WorkExperience(BaseModel):
+    """Work experience model"""
+    job_title: Optional[str] = None
+    company: Optional[str] = None
+    duration: Optional[str] = None
+    location: Optional[str] = None
+    responsibilities: Optional[List[str]] = None
+    technologies_used: Optional[List[str]] = None
+
+class Project(BaseModel):
+    """Project model"""
+    name: Optional[str] = None
+    description: Optional[str] = None
+    technologies: Optional[List[str]] = None
+    duration: Optional[str] = None
+    github_link: Optional[str] = None
+    live_link: Optional[str] = None
+
+class Skill(BaseModel):
+    """Skills model"""
+    category: Optional[str] = None
+    skills: Optional[List[str]] = None
+
+class Certification(BaseModel):
+    """Certification model"""
+    name: Optional[str] = None
+    issuer: Optional[str] = None
+    date_obtained: Optional[str] = None
+    expiry_date: Optional[str] = None
+
+class ResumeData(BaseModel):
+    """Complete resume data model"""
+    contact_info: ContactInfo = Field(default_factory=ContactInfo)
+    professional_summary: Optional[str] = None
+    education: List[Education] = Field(default_factory=list)
+    work_experience: List[WorkExperience] = Field(default_factory=list)
+    projects: List[Project] = Field(default_factory=list)
+    skills: List[Skill] = Field(default_factory=list)
+    certifications: List[Certification] = Field(default_factory=list)
+    languages: Optional[List[str]] = None
+    achievements: Optional[List[str]] = None
+
+# State Definition for LangGraph
+class ResumeState(TypedDict):
+    """State class for the resume builder"""
+    messages: Annotated[list[BaseMessage], add_messages]
+    current_section: str
+    sections_completed: List[str]
+    resume_data: Dict[str, Any]
+    user_input: str
+    awaiting_input: bool
+    conversation_stage: str
+    needs_response: bool
+    skip_llm: bool
+
+class OptimizedResumeBuilder:
+    """Optimized LangGraph-based Resume Builder with minimal API calls"""
+    
+    def __init__(self):
+        self.memory = MemorySaver()
+        self.rate_limiter = RateLimiter(max_requests=8, time_window=60)  # Conservative limit
+        self.setup_llm()
+        self.setup_graph()
+        self.section_prompts = self.create_section_prompts()
+        logger.info("OptimizedResumeBuilder initialized")
+    
+    def setup_llm(self):
+        """Setup LLM with Gemini via OpenAI API"""
+        self.gemini_api_key = os.getenv("GEMINI_API_KEY")
+        if not self.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY not found in environment variables")
+        
+        self.llm = ChatOpenAI(
+            api_key=self.gemini_api_key,
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            model="gemini-2.0-flash",
+            temperature=0.7,
+            request_timeout=30
+        )
+        logger.info("LLM setup completed with Gemini")
+    
+    def setup_graph(self):
+        """Setup the optimized LangGraph workflow"""
+        workflow = StateGraph(ResumeState)
+        
+        # Add nodes - simplified workflow
+        workflow.add_node("initialize", self.initialize_session)
+        workflow.add_node("process_input", self.process_user_input)
+        workflow.add_node("extract_data", self.extract_data_rules_based)
+        workflow.add_node("generate_response", self.generate_smart_response)
+        workflow.add_node("check_completion", self.check_section_completion)
+        workflow.add_node("finalize_resume", self.finalize_resume)
+        
+        # Define simplified workflow
+        workflow.add_edge(START, "initialize")
+        workflow.add_edge("initialize", "process_input")
+        workflow.add_edge("process_input", "extract_data")
+        workflow.add_edge("extract_data", "generate_response")
+        workflow.add_edge("generate_response", "check_completion")
+        
+        # Conditional edges
+        workflow.add_conditional_edges(
+            "check_completion",
+            self.should_continue,
+            {
+                "continue": "process_input",
+                "finalize": "finalize_resume",
+                "end": END
+            }
+        )
+        workflow.add_edge("finalize_resume", END)
+        
+        self.graph = workflow.compile(checkpointer=self.memory)
+        logger.info("Optimized LangGraph workflow compiled")
+    
+    def create_section_prompts(self) -> Dict[str, str]:
+        """Create predefined prompts for each section"""
+        return {
+            "contact_info": "Please provide your contact information: full name, email, phone number, and address. You can also include LinkedIn, GitHub, or portfolio links.",
+            "professional_summary": "Now let's create your professional summary. This should be 2-3 sentences describing your career goals, key skills, and what makes you unique as a candidate.",
+            "education": "Tell me about your education. Include your degree, institution, graduation year, and any relevant coursework or achievements.",
+            "work_experience": "Let's add your work experience. For each job, include: job title, company name, employment duration, location, and key responsibilities/achievements.",
+            "projects": "Describe your projects (personal, academic, or professional). Include project name, description, technologies used, and any links to demos or code.",
+            "skills": "What are your technical and professional skills? Group them by category (e.g., Programming Languages, Tools, Frameworks, etc.).",
+            "certifications": "Do you have any certifications? Include the certification name, issuing organization, and date obtained."
+        }
+    
+    def initialize_session(self, state: ResumeState) -> ResumeState:
+        """Initialize the resume building session"""
+        logger.info("Initializing optimized session")
+        
+        if not state.get("current_section"):
+            state.update({
+                "current_section": "contact_info",
+                "sections_completed": [],
+                "resume_data": {
+                    "contact_info": {},
+                    "professional_summary": "",
+                    "education": [],
+                    "work_experience": [],
+                    "projects": [],
+                    "skills": [],
+                    "certifications": [],
+                    "languages": [],
+                    "achievements": []
+                },
+                "conversation_stage": "greeting",
+                "needs_response": True,
+                "skip_llm": False,
+                "awaiting_input": True
+            })
+        
+        return state
+    
+    def process_user_input(self, state: ResumeState) -> ResumeState:
+        """Process user input with minimal processing"""
+        user_input = state.get("user_input", "").strip()
+        logger.info(f"Processing input for section: {state['current_section']}")
+        
+        # Handle special commands
+        if user_input.lower() in ['summary', 'export', 'quit', 'exit', 'help']:
+            state["conversation_stage"] = "command"
+            state["skip_llm"] = True
+            return state
+        
+        # Simple validation
+        if not user_input:
+            state["needs_response"] = True
+            state["skip_llm"] = True
+            return state
+        
+        state["conversation_stage"] = "processing"
+        state["skip_llm"] = False
+        return state
+    
+    def extract_data_rules_based(self, state: ResumeState) -> ResumeState:
+        """Extract data using rules instead of LLM calls"""
+        user_input = state.get("user_input", "")
+        current_section = state["current_section"]
+        
+        logger.info(f"Extracting data for section: {current_section}")
+        
+        try:
+            extracted_data = {}
+            
+            if current_section == "contact_info":
+                extracted_data = self.extract_contact_info(user_input)
+            elif current_section == "professional_summary":
+                extracted_data = {"professional_summary": user_input.strip()}
+            elif current_section == "education":
+                extracted_data = self.extract_education(user_input)
+            elif current_section == "work_experience":
+                extracted_data = self.extract_work_experience(user_input)
+            elif current_section == "projects":
+                extracted_data = self.extract_project(user_input)
+            elif current_section == "skills":
+                extracted_data = self.extract_skills(user_input)
+            elif current_section == "certifications":
+                extracted_data = self.extract_certification(user_input)
+            
+            # Store extracted data
+            if extracted_data:
+                if current_section in ["education", "work_experience", "projects", "skills", "certifications"]:
+                    if isinstance(state["resume_data"][current_section], list):
+                        state["resume_data"][current_section].append(extracted_data)
+                    else:
+                        state["resume_data"][current_section] = [extracted_data]
+                else:
+                    state["resume_data"][current_section].update(extracted_data)
+                
+                logger.info(f"Data extracted and stored for: {current_section}")
+        
+        except Exception as e:
+            logger.error(f"Error in rule-based extraction: {str(e)}")
+        
+        return state
+    
+    async def generate_smart_response(self, state: ResumeState) -> ResumeState:
+        """Generate response with minimal LLM usage"""
+        conversation_stage = state["conversation_stage"]
+        current_section = state["current_section"]
+        user_input = state.get("user_input", "")
+        
+        # Handle special cases without LLM
+        if state.get("skip_llm") or conversation_stage == "command":
+            response = self.generate_static_response(state)
+            state["messages"].extend([
+                HumanMessage(content=user_input),
+                AIMessage(content=response)
+            ])
+            return state
+        
+        # Use LLM only when necessary
+        try:
+            await self.rate_limiter.acquire()
+            
+            # Create minimal context
+            context = f"""You are a resume builder assistant. Current section: {current_section}
+            
+            User just provided: "{user_input}"
+            
+            Respond naturally and ask what's needed next for this section. Keep it brief and conversational.
+            Current resume data: {json.dumps(state['resume_data'], indent=1)}"""
+            
+            response = await self.llm.ainvoke([HumanMessage(content=context)])
+            ai_response = response.content
+            
+            state["messages"].extend([
+                HumanMessage(content=user_input),
+                AIMessage(content=ai_response)
+            ])
+            
+            logger.info("LLM response generated")
+            
+        except Exception as e:
+            logger.error(f"Error generating LLM response: {str(e)}")
+            ai_response = self.generate_static_response(state)
+            state["messages"].append(AIMessage(content=ai_response))
+        
+        return state
+    
+    def check_section_completion(self, state: ResumeState) -> ResumeState:
+        """Check completion with simple rules"""
+        current_section = state["current_section"]
+        section_data = state["resume_data"].get(current_section, {})
+        
+        # Simple completion rules
+        is_complete = False
+        
+        if current_section == "contact_info":
+            contact = section_data
+            is_complete = bool(contact.get("full_name") and contact.get("email"))
+            
+        elif current_section == "professional_summary":
+            is_complete = len(str(section_data)) > 20
+            
+        elif current_section in ["education", "work_experience", "projects", "skills"]:
+            is_complete = len(section_data) > 0 if isinstance(section_data, list) else False
+            
+        elif current_section == "certifications":
+            is_complete = True  # Optional section
+        
+        if is_complete and current_section not in state["sections_completed"]:
+            state["sections_completed"].append(current_section)
+            
+            # Move to next section
+            section_order = ["contact_info", "professional_summary", "education", 
+                           "work_experience", "projects", "skills", "certifications"]
+            
+            try:
+                current_index = section_order.index(current_section)
+                if current_index < len(section_order) - 1:
+                    state["current_section"] = section_order[current_index + 1]
+                else:
+                    state["conversation_stage"] = "completed"
+            except ValueError:
+                state["conversation_stage"] = "completed"
+        
+        return state
+    
+    def finalize_resume(self, state: ResumeState) -> ResumeState:
+        """Finalize resume without LLM call"""
+        logger.info("Finalizing resume")
+        
+        try:
+            final_resume = ResumeData(**state["resume_data"])
+            state["final_resume"] = final_resume.dict()
+            state["conversation_stage"] = "finalized"
+            
+            summary = self.generate_final_summary_static(state["resume_data"])
+            state["messages"].append(AIMessage(content=summary))
+            
+        except Exception as e:
+            logger.error(f"Error finalizing: {str(e)}")
+            state["messages"].append(AIMessage(content="Resume finalized! Data has been saved."))
+        
+        return state
+    
+    def should_continue(self, state: ResumeState) -> str:
+        """Determine workflow continuation"""
+        conversation_stage = state.get("conversation_stage", "")
+        user_input = state.get("user_input", "").lower()
+        
+        if user_input in ['quit', 'exit', 'done'] or conversation_stage == "completed":
+            return "finalize"
+        
+        if conversation_stage == "command":
+            return "end"
+        
+        return "continue"
+    
+    # Helper methods for rule-based extraction
+    def extract_contact_info(self, text: str) -> Dict[str, Any]:
+        """Extract contact info using regex patterns"""
+        result = {}
+        
+        # Email extraction
+        email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b'
+        emails = re.findall(email_pattern, text)
+        if emails:
+            result["email"] = emails[0]
+        
+        # Phone extraction
+        phone_pattern = r'(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}'
+        phones = re.findall(phone_pattern, text)
+        if phones:
+            result["phone"] = ''.join(phones[0]) if isinstance(phones[0], tuple) else phones[0]
+        
+        # LinkedIn extraction
+        if 'linkedin.com' in text.lower():
+            linkedin_pattern = r'(https?://)?(?:www\.)?linkedin\.com/in/[\w-]+/?'
+            linkedin_matches = re.findall(linkedin_pattern, text)
+            if linkedin_matches:
+                result["linkedin"] = linkedin_matches[0]
+        
+        # GitHub extraction
+        if 'github.com' in text.lower():
+            github_pattern = r'(https?://)?(?:www\.)?github\.com/[\w-]+/?'
+            github_matches = re.findall(github_pattern, text)
+            if github_matches:
+                result["github"] = github_matches[0]
+        
+        # Name extraction (simple - first line or before email)
+        lines = text.strip().split('\n')
+        if lines and not result.get("full_name"):
+            first_line = lines[0].strip()
+            if len(first_line.split()) >= 2 and not any(char in first_line for char in '@.'):
+                result["full_name"] = first_line
+        
+        # Address (anything with multiple lines or address keywords)
+        if any(keyword in text.lower() for keyword in ['street', 'avenue', 'road', 'city', 'state']):
+            result["address"] = text.strip()
+        
+        return result
+    
+    def extract_education(self, text: str) -> Dict[str, Any]:
+        """Extract education info"""
+        result = {}
+        
+        # Degree keywords
+        degree_keywords = ['bachelor', 'master', 'phd', 'doctorate', 'bs', 'ms', 'ba', 'ma', 'degree']
+        for keyword in degree_keywords:
+            if keyword in text.lower():
+                # Try to extract degree
+                sentences = text.split('.')
+                for sentence in sentences:
+                    if keyword in sentence.lower():
+                        result["degree"] = sentence.strip()
+                        break
+                break
+        
+        # Year extraction
+        year_pattern = r'(19|20)\d{2}'
+        years = re.findall(year_pattern, text)
+        if years:
+            result["graduation_year"] = years[-1]  # Take the most recent year
+        
+        # Institution extraction (look for "University", "College", etc.)
+        institution_keywords = ['university', 'college', 'institute', 'school']
+        for keyword in institution_keywords:
+            if keyword in text.lower():
+                words = text.split()
+                for i, word in enumerate(words):
+                    if keyword in word.lower():
+                        # Take surrounding words as institution name
+                        start = max(0, i-2)
+                        end = min(len(words), i+3)
+                        result["institution"] = ' '.join(words[start:end])
+                        break
+                break
+        
+        return result
+    
+    def extract_work_experience(self, text: str) -> Dict[str, Any]:
+        """Extract work experience"""
+        result = {}
+        
+        # Split by lines to find job title, company, duration
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        
+        if lines:
+            result["job_title"] = lines[0]  # First line likely job title
+            
+            if len(lines) > 1:
+                result["company"] = lines[1]  # Second line likely company
+        
+        # Duration extraction
+        duration_patterns = [
+            r'(\d{4}\s*-\s*\d{4})',
+            r'(\d{4}\s*-\s*present)',
+            r'(\w+\s+\d{4}\s*-\s*\w+\s+\d{4})',
+            r'(\d+\s+years?)',
+            r'(\d+\s+months?)'
+        ]
+        
+        for pattern in duration_patterns:
+            matches = re.findall(pattern, text, re.IGNORECASE)
+            if matches:
+                result["duration"] = matches[0]
+                break
+        
+        # Responsibilities (look for bullet points or action words)
+        responsibilities = []
+        action_words = ['developed', 'created', 'managed', 'led', 'implemented', 'designed', 'built']
+        
+        sentences = re.split(r'[.!?]', text)
+        for sentence in sentences:
+            sentence = sentence.strip()
+            if any(word in sentence.lower() for word in action_words):
+                responsibilities.append(sentence)
+        
+        if responsibilities:
+            result["responsibilities"] = responsibilities[:3]  # Limit to 3
+        
+        return result
+    
+    def extract_project(self, text: str) -> Dict[str, Any]:
+        """Extract project info"""
+        result = {}
+        
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        if lines:
+            result["name"] = lines[0]  # First line as project name
+            result["description"] = ' '.join(lines[1:]) if len(lines) > 1 else lines[0]
+        
+        # Technology extraction
+        tech_keywords = ['python', 'javascript', 'java', 'react', 'node', 'django', 'flask', 
+                        'html', 'css', 'sql', 'mongodb', 'postgresql', 'git', 'docker']
+        
+        technologies = []
+        text_lower = text.lower()
+        for tech in tech_keywords:
+            if tech in text_lower:
+                technologies.append(tech.title())
+        
+        if technologies:
+            result["technologies"] = technologies
+        
+        # GitHub link extraction
+        if 'github.com' in text:
+            github_pattern = r'(https?://github\.com/[\w-]+/[\w-]+/?)'
+            matches = re.findall(github_pattern, text)
+            if matches:
+                result["github_link"] = matches[0]
+        
+        return result
+    
+    def extract_skills(self, text: str) -> Dict[str, Any]:
+        """Extract skills"""
+        result = {}
+        
+        # Default category
+        result["category"] = "Technical Skills"
+        
+        # Extract skills by splitting on common separators
+        separators = [',', ';', '|', '\n', '•', '-']
+        skills_text = text
+        
+        for sep in separators:
+            if sep in skills_text:
+                skills = [skill.strip() for skill in skills_text.split(sep) if skill.strip()]
+                result["skills"] = skills[:10]  # Limit to 10 skills
+                break
+        else:
+            # If no separators, split by spaces and take individual words
+            words = text.split()
+            result["skills"] = [word.strip() for word in words if len(word) > 2][:10]
+        
+        return result
+    
+    def extract_certification(self, text: str) -> Dict[str, Any]:
+        """Extract certification info"""
+        result = {}
+        
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        if lines:
+            result["name"] = lines[0]
+            
+            if len(lines) > 1:
+                result["issuer"] = lines[1]
+        
+        # Date extraction
+        year_pattern = r'(19|20)\d{2}'
+        years = re.findall(year_pattern, text)
+        if years:
+            result["date_obtained"] = years[-1]
+        
+        return result
+    
+    def generate_static_response(self, state: ResumeState) -> str:
+        """Generate responses without LLM"""
+        conversation_stage = state.get("conversation_stage", "")
+        current_section = state.get("current_section", "")
+        user_input = state.get("user_input", "")
+        
+        if conversation_stage == "command":
+            if user_input.lower() == "summary":
+                completed = len(state["sections_completed"])
+                return f"📊 Progress: {completed}/7 sections completed. Sections done: {', '.join(state['sections_completed'])}"
+            elif user_input.lower() == "export":
+                return f"💾 Resume Data:\n{json.dumps(state['resume_data'], indent=2)}"
+            elif user_input.lower() in ["help"]:
+                return "Available commands: 'summary' (progress), 'export' (data), 'quit' (finish)"
+        
+        # Section-specific responses
+        if current_section in self.section_prompts:
+            return f"Great! I've recorded that information. {self.section_prompts.get(current_section, 'Please continue.')}"
+        
+        return "Thank you for that information! What else would you like to add?"
+    
+    def generate_final_summary_static(self, resume_data: Dict[str, Any]) -> str:
+        """Generate final summary without LLM"""
+        summary = "🎉 Resume completed successfully! 🎉\n\n"
+        summary += "=== FINAL RESUME SUMMARY ===\n\n"
+        
+        section_names = {
+            "contact_info": "Contact Information",
+            "professional_summary": "Professional Summary",
+            "education": "Education",
+            "work_experience": "Work Experience",
+            "projects": "Projects",
+            "skills": "Skills",
+            "certifications": "Certifications"
+        }
+        
+        for section, data in resume_data.items():
+            if data:
+                name = section_names.get(section, section.title())
+                if isinstance(data, list):
+                    summary += f"✅ {name}: {len(data)} entries\n"
+                elif isinstance(data, dict):
+                    count = len([v for v in data.values() if v])
+                    summary += f"✅ {name}: {count} fields completed\n"
+                else:
+                    summary += f"✅ {name}: Complete\n"
+        
+        summary += "\n🚀 Your resume is ready for use! Thank you for using the AI Resume Builder!"
+        return summary
+    
+    async def run_conversation(self, user_input: str, thread_id: str = "default") -> tuple[str, Dict[str, Any]]:
+        """Run optimized conversation"""
+        config = {"configurable": {"thread_id": thread_id}}
+        
+        try:
+            # Get current state
+            current_state = await self.graph.aget_state(config)
+            initial_state = current_state.values if current_state.values else {}
+            initial_state["user_input"] = user_input
+            
+            # Run the graph
+            result = await self.graph.ainvoke(initial_state, config)
+            
+            # Extract latest AI message
+            messages = result.get("messages", [])
+            latest_message = ""
+            if messages:
+                for msg in reversed(messages):
+                    if isinstance(msg, AIMessage):
+                        latest_message = msg.content
+                        break
+            
+            return latest_message, result
+            
+        except Exception as e:
+            logger.error(f"Error in conversation: {str(e)}")
+            return "I apologize for the error. Please try again.", {}
+
+# Main execution
+async def main():
+    """Main function with better error handling"""
+    print("🚀 Optimized LangGraph Resume Builder 🚀")
+    print("=" * 50)
+    print("✨ Rate-limited for Gemini free tier")
+    print("✨ Rule-based extraction")
+    print("✨ Minimal API calls")
+    print("=" * 50)
+    
+    try:
+        resume_agent = OptimizedResumeBuilder()
+        thread_id = f"resume_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        
+        print("\n🤖 Hi! I'm your optimized AI Resume Builder!")
+        print("I'll help you create a professional resume efficiently.")
+        print("Commands: 'summary', 'export', 'quit'")
+        print("\nLet's start! What's your full name?")
+        
+        while True:
+            try:
+                user_input = input("\n👤 You: ").strip()
+                
+                if not user_input:
+                    continue
+                
+                if user_input.lower() in ['quit', 'exit', 'done']:
+                    response, final_state = await resume_agent.run_conversation(user_input, thread_id)
+                    print(f"\n🤖 Assistant: {response}")
+                    
+                    if final_state.get("final_resume"):
+                        print("\n📄 Final Resume Data:")
+                        print(json.dumps(final_state["final_resume"], indent=2))
+                    break
+                
+                # Process input
+                response, state = await resume_agent.run_conversation(user_input, thread_id)
+                print(f"\n🤖 Assistant: {response}")
+                
+            except KeyboardInterrupt:
+                print("\n👋 Session interrupted. Progress saved!")
+                break
+            except Exception as e:
+                logger.error(f"Error in conversation: {str(e)}")
+                print(f"\n❌ Error: {str(e)}")
+                continue
+    
+    except Exception as e:
+        logger.error(f"Fatal error: {str(e)}")
+        print(f"❌ Fatal error: {str(e)}")
+
+if __name__ == "__main__":
+    print("🔧 Starting Optimized Resume Builder...")
+    print("📋 Requires: GEMINI_API_KEY in .env file")
+    print()
+    
+    asyncio.run(main())

@@ -1,0 +1,212 @@
+from langgraph.graph import StateGraph, START, END
+from typing import TypedDict, Optional, List, Dict ,Any
+from typing_extensions import NotRequired
+from langgraph.checkpoint.memory import MemorySaver
+from pydantic import EmailStr
+from datetime import datetime
+from pymongo import MongoClient
+import os
+from dotenv import load_dotenv
+load_dotenv()
+
+from typing import Dict, Any
+from datetime import datetime
+from pymongo import MongoClient, ReturnDocument
+
+class MongoMemory:
+    def __init__(self, uri: str, db_name: str = "resume_ai", collection: str = "states", counters_collection: str = "counters"):
+        self.client = MongoClient(uri)
+        self.collection = self.client[db_name][collection]
+        self.counters = self.client[db_name][counters_collection]
+
+    def _get_next_thread_id(self, user_id: str) -> int:
+        """
+        Auto-increment thread_id for each user.
+        Uses a counters collection in MongoDB.
+        """
+        counter = self.counters.find_one_and_update(
+            {"user_id": user_id},
+            {"$inc": {"seq": 1}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER
+        )
+        return counter["seq"]
+
+    def load_state(self, user_id: str, thread_id: int) -> Dict[str, Any]:
+        """
+        Load existing state for a given user and thread_id.
+        """
+        doc = self.collection.find_one({"user_id": user_id, "thread_id": thread_id})
+        if doc:
+            return doc["state"]
+        return {}  # return empty state if new session
+
+    def create_new_thread(self, user_id: str, initial_state: Dict[str, Any]) -> int:
+        """
+        Create a new thread for a user with an incremental thread_id.
+        """
+        thread_id = self._get_next_thread_id(user_id)
+        self.collection.insert_one({
+            "user_id": user_id,
+            "thread_id": thread_id,
+            "state": initial_state,
+            "updated_at": datetime.utcnow()
+        })
+        return thread_id
+
+    def save_state(self, user_id: str, thread_id: int, state: Dict[str, Any]):
+        """
+        Save/update state for a given user and thread.
+        """
+        self.collection.update_one(
+            {"user_id": user_id, "thread_id": thread_id},
+            {
+                "$set": {
+                    "state": state,
+                    "updated_at": datetime.utcnow()
+                }
+            },
+            upsert=True
+        )
+
+    def reset_state(self, user_id: str, thread_id: int):
+        """
+        Delete a thread (reset state).
+        """
+        self.collection.delete_one({"user_id": user_id, "thread_id": thread_id})
+
+
+
+class PersonalInfo(TypedDict, total=False):
+    name: Optional[str]
+    professionalTitle: Optional[str]
+    phone: Optional[str]
+    email: Optional[EmailStr]
+    website: Optional[str]
+    photo: Optional[str]
+    address: Optional[str]
+    city: Optional[str]
+    language: Optional[str]
+
+class Education(TypedDict, total=False):
+    degreeName: Optional[str]
+    issueDate: Optional[str]
+    organizationName: Optional[str]
+    grade: Optional[str]
+
+class Experience(TypedDict, total=False):
+    jobTitle: Optional[str]
+    jobDescription: Optional[str]
+    company: Optional[str]
+    startDate: Optional[str]
+    endDate: Optional[str]
+    currentJob: Optional[bool]
+
+class Skill(TypedDict, total=False):
+    name: Optional[str]
+    level: Optional[str]  # Beginner, Intermediate, Advanced
+
+class Project(TypedDict, total=False):
+    projectTitle: Optional[str]
+    description: Optional[str]
+    role: Optional[str]
+    technologies: Optional[List[str]]
+    projectUrl: Optional[str]
+    startDate: Optional[str]
+    endDate: Optional[str]
+
+class Certification(TypedDict, total=False):
+    name: Optional[str]
+    issuingOrganization: Optional[str]
+    issueDate: Optional[str]
+    expiryDate: Optional[str]
+    credentialId: Optional[str]
+    credentialUrl: Optional[str]
+
+# 🚀 LangGraph state
+class ResumeState(TypedDict, total=False):
+    # Core Resume Sections
+    personalInfo: Optional[PersonalInfo]
+    socialMedia: Optional[Dict[str, Optional[str]]]
+    education: Optional[List[Education]]
+    skills: Optional[List[Skill]]
+    experience: Optional[List[Experience]]
+    projects: Optional[List[Project]]
+    certifications: Optional[List[Certification]]
+    
+    # Extra Info
+    additionalInfo: Optional[str]
+    whySelectYou: Optional[str]
+    howProvideBenefit: Optional[str]
+    summary: Optional[str]
+    objectives: Optional[str]
+    
+    # Conversation / Process Tracking
+    step: str                        # e.g., "collecting_personalInfo"
+    pending_field: Optional[str]     # current field being asked
+    conversation: NotRequired[List[str]]  # conversation history
+    completed: bool                  # whether resume is finished
+
+def collect_personal_info(PersonalInfo: PersonalInfo):
+    pass
+    
+def collect_education(Education: Education):
+    pass
+
+def collect_experience(Experience: Experience):
+    pass
+
+def collect_skills(Skill: Skill):
+    pass
+
+def collect_projects(Project: Project):
+    pass
+
+def collect_certifications(Certification: Certification):
+    pass
+
+def review_resume(ResumeState: ResumeState):
+    pass
+
+def finalize_resume(ResumeState: ResumeState):
+    pass
+
+
+builder = StateGraph(ResumeState)
+
+across_thread_memory = MongoMemory(uri=os.getenv("MONGODB_URI"))
+
+# Checkpointer for short-term (within-thread) memory
+within_thread_memory = MemorySaver()
+
+# Compile the graph
+graph = builder.compile(checkpointer=within_thread_memory, store=across_thread_memory)
+
+
+graph.add_node("personal_info", collect_personal_info)
+graph.add_node("education", collect_education)
+graph.add_node("experience", collect_experience)
+graph.add_node("skills", collect_skills)
+graph.add_node("projects", collect_projects)
+graph.add_node("certifications", collect_certifications)
+graph.add_node("review", review_resume)
+graph.add_node("finalize", finalize_resume)
+
+
+builder.add_edge(START, "personal_info")
+builder.add_edge("personal_info", "education")
+builder.add_edge("education", "experience")
+builder.add_edge("experience", "skills")
+builder.add_edge("skills", "projects")
+builder.add_edge("projects", "certifications")
+builder.add_edge("certifications", "review")
+builder.add_edge("review", "finalize")
+
+
+
+while True:
+    user_input = input("Enter your query: ")
+    config = {"configurable": {"thread_id": "1234", "user_id": "1"}}
+    messages = graph.invoke({"messages": HumanMessage(content=user_input)}, config)
+    for m in messages['messages']:
+        m.pretty_print()
